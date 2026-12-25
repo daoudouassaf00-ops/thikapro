@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ثقة برو</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f6f2;color:#14233b;font:16px/1.6 system-ui,sans-serif}
+main{max-width:440px;margin:auto;padding:16px;display:grid;gap:10px}
+h1,h2{margin:0}
+.c{background:#fff;border:1px solid #ddd8ca;border-radius:14px;padding:12px;display:grid;gap:8px}
+input,textarea,button{font:inherit;width:100%;min-height:46px;border-radius:12px;border:1px solid #c9c3b0;padding:8px 12px;background:#fff;color:#14233b}
+button{background:#14233b;color:#fff;font-weight:700}
+#msg{color:#8a1c1c}
+</style>
+</head>
+<body>
+<main>
+<h1>ثقة برو</h1>
+<div id="msg" role="alert"></div>
+<div id="v" style="display:grid;gap:10px"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://idchhsfihvyjqhasgqss.supabase.co','sb_publishable_kiyRaZCkcZj1dTLosCFxvw_nqlwZ6d7');
+const $=id=>document.getElementById(id);
+const val=id=>$(id).value.trim();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const AR={new:'جديد',accepted:'مقبول',done:'منجز',rejected:'مرفوض'};
+let me=null;
+function fail(error){$('msg').textContent=error?'خطأ: '+error.message:'';return !!error}
+const field=(id,label,type='text',v='')=>`<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(v)}">`;
+
+async function draw(){
+  const {data:{session}}=await db.auth.getSession();
+  me=session?.user??null;
+  if(!me){
+    $('v').innerHTML=`<div class="c">${field('email','البريد الإلكتروني','email')}${field('pass','كلمة المرور (8 أحرف على الأقل)','password')}<button data-a="login">دخول</button><button data-a="signup">حساب جديد</button></div>`;
+    return;
+  }
+  const {data:prof,error}=await db.from('profiles').select('*').eq('id',me.id).maybeSingle();
+  if(fail(error))return;
+  if(!prof){
+    $('v').innerHTML=`<div class="c"><h2>أكمل ملفك</h2>${field('name','الاسم الكامل')}${field('town','البلدية','text','أريس')}<button data-a="profile">حفظ</button></div>`;
+    return;
+  }
+  const [p,o]=await Promise.all([
+    db.from('providers').select('*'),
+    db.from('orders').select('*, providers(display_name)').order('id',{ascending:false})
+  ]);
+  if(fail(p.error||o.error))return;
+  const mine=p.data.find(x=>x.id===me.id);
+  const others=p.data.filter(x=>x.id!==me.id);
+  let h=`<div>أهلاً ${esc(prof.full_name)}</div><h2>الحرفيون</h2>`;
+  h+=others.map(x=>`<div class="c"><b>${esc(x.display_name)}</b><span>${esc(x.job)} · ${esc(x.commune)} · ${x.price??'؟'} دج</span><textarea id="d-${x.id}" aria-label="وصف المشكلة" placeholder="صف المشكلة"></textarea><button data-a="order" data-id="${x.id}">اطلب</button></div>`).join('')||'<div class="c">لا يوجد حرفيون بعد.</div>';
+  h+='<h2>الطلبات</h2>';
+  h+=o.data.map(x=>{
+    let b='';
+    if(x.provider_id===me.id&&x.status==='new')b=`<button data-a="status" data-id="${x.id}" data-s="accepted">قبول</button><button data-a="status" data-id="${x.id}" data-s="rejected">رفض</button>`;
+    if(x.provider_id===me.id&&x.status==='accepted')b=`<button data-a="status" data-id="${x.id}" data-s="done">تم العمل</button>`;
+    const who=x.provider_id===me.id?'طلب وارد':'إلى '+esc(x.providers?.display_name);
+    return `<div class="c"><b>${who} · ${AR[x.status]}</b><span>${esc(x.details)}</span>${b}</div>`;
+  }).join('')||'<div class="c">لا توجد طلبات.</div>';
+  h+=`<div class="c"><h2>${mine?'ملفي المهني':'سجّل كحرفي'}</h2>${field('dn','الاسم الظاهر','text',mine?.display_name)}${field('job','المهنة','text',mine?.job)}${field('pt','البلدية','text',mine?.commune??prof.commune)}${field('price','سعر الكشف (دج)','number',mine?.price)}<button data-a="provider">حفظ</button></div>`;
+  h+='<button data-a="refresh">تحديث</button><button data-a="logout">خروج</button>';
+  $('v').innerHTML=h;
+}
+
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');
+  if(!b)return;
+  const {a,id,s}=b.dataset;
+  b.disabled=true;
+  fail(null);
+  let r={},note='';
+  if(a==='login'||a==='signup'){
+    const cred={email:val('email'),password:$('pass').value};
+    r=a==='login'?await db.auth.signInWithPassword(cred):await db.auth.signUp(cred);
+    if(a==='signup'&&!r.error&&!r.data.session)note='تحقق من بريدك لتأكيد الحساب، ثم اضغط دخول.';
+  }
+  if(a==='profile')r=await db.from('profiles').insert({id:me.id,full_name:val('name'),commune:val('town')});
+  if(a==='provider')r=await db.from('providers').upsert({id:me.id,display_name:val('dn'),job:val('job'),commune:val('pt'),price:val('price')?Number(val('price')):null});
+  if(a==='order'){
+    const details=val('d-'+id);
+    if(!details)r={error:{message:'اكتب وصف المشكلة أولاً'}};
+    else r=await db.from('orders').insert({client_id:me.id,provider_id:id,details});
+  }
+  if(a==='status')r=await db.from('orders').update({status:s}).eq('id',id);
+  if(a==='logout')r=await db.auth.signOut();
+  b.disabled=false;
+  if(fail(r.error))return;
+  if(note){$('msg').textContent=note;return}
+  draw();
+});
+draw();
+</script>
+</body>
+</html>
