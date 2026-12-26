@@ -45,22 +45,27 @@ async function draw(){
     $('v').innerHTML=`<div class="c"><h2>أكمل ملفك</h2>${field('name','الاسم الكامل')}${field('town','البلدية','text','أريس')}<button data-a="profile">حفظ</button></div>`;
     return;
   }
-  const [p,o]=await Promise.all([
+  const [p,o,m]=await Promise.all([
     db.from('providers').select('*'),
-    db.from('orders').select('*, providers(display_name)').order('id',{ascending:false})
+    db.from('orders').select('*, providers(display_name)').order('id',{ascending:false}),
+    db.from('messages').select('*').order('id')
   ]);
-  if(fail(p.error||o.error))return;
+  if(fail(p.error||o.error||m.error))return;
   const mine=p.data.find(x=>x.id===me.id);
   const others=p.data.filter(x=>x.id!==me.id);
-  let h=`<div>أهلاً ${esc(prof.full_name)}</div><h2>الحرفيون</h2>`;
-  h+=others.map(x=>`<div class="c"><b>${esc(x.display_name)}</b><span>${esc(x.job)} · ${esc(x.commune)} · ${x.price??'؟'} دج</span><textarea id="d-${x.id}" aria-label="وصف المشكلة" placeholder="صف المشكلة"></textarea><button data-a="order" data-id="${x.id}">اطلب</button></div>`).join('')||'<div class="c">لا يوجد حرفيون بعد.</div>';
+  let h=`<div>أهلاً ${esc(prof.full_name)}</div><h2>الحرفيون</h2><input id="q" aria-label="بحث" placeholder="ابحث بالمهنة أو البلدية">`;
+  h+=others.map(x=>`<div class="c pro" data-k="${esc(x.job+' '+x.commune+' '+x.display_name)}"><b>${esc(x.display_name)}</b><span>${esc(x.job)} · ${esc(x.commune)} · ${x.price??'؟'} دج</span><textarea id="d-${x.id}" aria-label="وصف المشكلة" placeholder="صف المشكلة"></textarea><button data-a="order" data-id="${x.id}">اطلب</button></div>`).join('')||'<div class="c">لا يوجد حرفيون بعد.</div>';
   h+='<h2>الطلبات</h2>';
   h+=o.data.map(x=>{
     let b='';
     if(x.provider_id===me.id&&x.status==='new')b=`<button data-a="status" data-id="${x.id}" data-s="accepted">قبول</button><button data-a="status" data-id="${x.id}" data-s="rejected">رفض</button>`;
     if(x.provider_id===me.id&&x.status==='accepted')b=`<button data-a="status" data-id="${x.id}" data-s="done">تم العمل</button>`;
     const who=x.provider_id===me.id?'طلب وارد':'إلى '+esc(x.providers?.display_name);
-    return `<div class="c"><b>${who} · ${AR[x.status]}</b><span>${esc(x.details)}</span>${b}</div>`;
+    if(x.rating)b+=`<span>التقييم: ${x.rating} من 5</span>`;
+    else if(x.status==='done'&&x.client_id===me.id)b+=`<span>قيّم الخدمة:</span>`+[1,2,3,4,5].map(k=>`<button data-a="rate" data-id="${x.id}" data-s="${k}">${k} ★</button>`).join('');
+    const chat=m.data.filter(g=>g.order_id===x.id).map(g=>`<span>${g.sender_id===me.id?'أنا':'الطرف الآخر'}: ${esc(g.body)}</span>`).join('');
+    const box=x.status==='rejected'?'':`<input id="m-${x.id}" maxlength="500" aria-label="رسالة" placeholder="رسالة"><button data-a="send" data-id="${x.id}">إرسال</button>`;
+    return `<div class="c"><b>${who} · ${AR[x.status]}</b><span>${esc(x.details)}</span>${b}${chat}${box}</div>`;
   }).join('')||'<div class="c">لا توجد طلبات.</div>';
   h+=`<div class="c"><h2>${mine?'ملفي المهني':'سجّل كحرفي'}</h2>${field('dn','الاسم الظاهر','text',mine?.display_name)}${field('job','المهنة','text',mine?.job)}${field('pt','البلدية','text',mine?.commune??prof.commune)}${field('price','سعر الكشف (دج)','number',mine?.price)}<button data-a="provider">حفظ</button></div>`;
   h+='<button data-a="refresh">تحديث</button><button data-a="logout">خروج</button>';
@@ -87,11 +92,22 @@ document.addEventListener('click',async e=>{
     else r=await db.from('orders').insert({client_id:me.id,provider_id:id,details});
   }
   if(a==='status')r=await db.from('orders').update({status:s}).eq('id',id);
+  if(a==='rate')r=await db.rpc('rate_order',{o:Number(id),stars:Number(s)});
+  if(a==='send'){
+    const body=val('m-'+id).replace(/0[567](?:[ .-]?\d){8}/g,'[رقم محجوب]');
+    if(!body){b.disabled=false;return}
+    r=await db.from('messages').insert({order_id:Number(id),body});
+  }
   if(a==='logout')r=await db.auth.signOut();
   b.disabled=false;
   if(fail(r.error))return;
   if(note){$('msg').textContent=note;return}
   draw();
+});
+document.addEventListener('input',e=>{
+  if(e.target.id!=='q')return;
+  const t=e.target.value.trim();
+  document.querySelectorAll('.pro').forEach(c=>c.style.display=c.dataset.k.includes(t)?'':'none');
 });
 draw();
 </script>
